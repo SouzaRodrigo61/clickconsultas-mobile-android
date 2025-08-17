@@ -1,0 +1,207 @@
+---
+description: Arquitetura do DivinaPay Android
+globs: 
+alwaysApply: true
+---
+
+# Arquitetura do DivinaPay Android
+
+## Visão Geral
+O DivinaPay Android é um aplicativo construído com Jetpack Compose e o padrão MVI (Model-View-Intent). Este documento descreve o padrão de arquitetura utilizado, os princípios de design e como novas features devem ser criadas.
+
+## Tecnologias Principais
+- **Jetpack Compose**: Framework declarativo do Google para construção de interfaces de usuário
+- **Orbit MVI**: Biblioteca para implementação do padrão MVI com fluxo de dados unidirecional
+- **Kotlin**: Linguagem de programação principal
+- **Koin**: Biblioteca de injeção de dependências
+- **Modularização**: Organização do código em módulos por feature
+
+## Estrutura de Módulos
+
+Cada feature no aplicativo é organizada como um módulo independente seguindo os princípios do MVI:
+
+### Arquivos por Feature
+1. **Feature.kt**: Define o namespace da feature como um objeto ou pacote
+2. **FeatureViewModel.kt**: Implementa a lógica de negócio usando Orbit MVI
+3. **FeatureScreen.kt**: Componentes de UI da feature utilizando Jetpack Compose
+4. **FeatureState.kt**: Estado e intenções da feature (equivalente ao State e Action no TCA)
+5. **FeatureModel.kt**: Modelos de dados específicos da feature
+6. **FeatureTest.kt**: Testes unitários da feature
+
+### Organização de Código
+
+```
+DivinaPay/
+  └── features/
+      └── featurename/
+          ├── di/
+          │   └── FeatureModule.kt
+          ├── domain/
+          │   ├── model/
+          │   │   └── FeatureModel.kt
+          │   └── usecase/
+          │       └── FeatureUseCase.kt
+          ├── ui/
+          │   ├── FeatureScreen.kt
+          │   ├── FeatureViewModel.kt
+          │   └── components/
+          │       └── FeatureComponents.kt
+          └── data/
+              ├── repository/
+              │   └── FeatureRepository.kt
+              └── source/
+                  ├── remote/
+                  │   └── FeatureApi.kt
+                  └── local/
+                      └── FeatureDao.kt
+```
+
+## Padrões de Design
+
+### Model-View-Intent (MVI)
+
+O MVI é um padrão de arquitetura unidirecional com os seguintes componentes:
+
+1. **State**: Representa o estado completo da feature
+2. **Intent**: Eventos que podem ocorrer na feature (equivalente às Actions no TCA)
+3. **ViewModel**: Processa as intents e atualiza o estado
+4. **Effect**: Eventos únicos como navegação ou mensagens (side effects)
+5. **Reducer**: Função que define como o estado muda em resposta a intents
+
+### Navegação (Jetpack Compose Navigation)
+
+A navegação no DivinaPay Android segue os padrões recomendados pelo Compose Navigation, com o estado gerenciado pelo MVI:
+
+#### 1. Tipos de Navegação Suportados
+
+1. **Navigation Compose**
+   - Utiliza o `NavHost` e `NavController` para gerenciar navegação entre composables
+   - Define rotas com argumentos quando necessário
+   - Exemplo:
+   ```kotlin
+   @Composable
+   fun DivinaPayNavHost(
+       navController: NavHostController,
+       startDestination: String = Route.Home.path
+   ) {
+       NavHost(navController, startDestination) {
+           composable(Route.Home.path) { HomeScreen() }
+           composable(
+               route = "${Route.Detail.path}/{id}",
+               arguments = listOf(navArgument("id") { type = NavType.StringType })
+           ) { backStackEntry ->
+               val id = backStackEntry.arguments?.getString("id")
+               DetailScreen(id)
+           }
+       }
+   }
+   ```
+
+2. **Navegação com Bottom Navigation**
+   - Implementa `BottomNavigation` com estado gerenciado pelo ViewModel
+   - Cada aba possui seu próprio ViewModel independente
+   - Coordenados por um ContainerViewModel quando necessário
+
+3. **Apresentação Modal (ModalBottomSheet e Dialog)**
+   - Controle de sheets e diálogos via estado no ViewModel
+   - Exemplo:
+   ```kotlin
+   @Composable
+   fun FeatureScreen(viewModel: FeatureViewModel = koinViewModel()) {
+       val state by viewModel.container.stateFlow.collectAsState()
+       
+       if (state.showDialog) {
+           FeatureDialog(
+               onDismiss = { viewModel.intent(FeatureIntent.DismissDialog) },
+               onConfirm = { viewModel.intent(FeatureIntent.Confirm) }
+           )
+       }
+   }
+   ```
+
+4. **Deep Links e URI Navigation**
+   - Suporte para deep links através de mapeamento de URIs para rotas
+   - Utiliza navegação aninhada para fluxos complexos
+
+#### 2. Transições e Animações
+
+1. **Transições Nativas do Compose**
+   - `AnimatedVisibility` com `slideIn/slideOut`, `fadeIn/fadeOut`
+   - `AnimatedContent` para transições entre estados de conteúdo
+   
+   ```kotlin
+   AnimatedVisibility(
+       visible = isVisible,
+       enter = slideInHorizontally() + fadeIn(),
+       exit = slideOutHorizontally() + fadeOut()
+   ) {
+       DetailContent()
+   }
+   ```
+
+2. **Animações Personalizadas**
+   - Baseadas em `Animatable` e `Animation`
+   - Interpolação de valores via `animate*AsState`
+   - Transitions compartilhadas usando `MaterialContainerTransform`
+
+3. **Shared Element Transitions**
+   - Transições de elementos compartilhados entre telas
+   - Implementado com `MaterialSharedAxis` ou personalizado
+   ```kotlin
+   MaterialContainerTransform(
+       scrimColor = Color.Transparent,
+       duration = 300
+   )
+   ```
+
+#### 3. Boas Práticas de Navegação
+
+1. **Separação de Responsabilidades**
+   - Mantenha a lógica de navegação no ViewModel como efeitos colaterais
+   - Use sealed classes para representar rotas e destinos
+
+2. **Coordenação de Fluxos**
+   - Features de alto nível coordenam fluxos complexos
+   - Implementação de Navigators para abstrair a navegação
+
+3. **Cancelamento de Coroutines**
+   - Sempre cancele coroutines pendentes quando um composable for desmontado
+   - Use `LaunchedEffect` com a chave adequada para controle de ciclo de vida
+
+4. **Testes de Navegação**
+   - Teste fluxos de navegação verificando efeitos emitidos
+   - Use TestDispatcher para simular coroutines em testes
+
+### Fluxo de Dados
+
+```
+User Intent → ViewModel → Reducer → State Update → UI Update
+                      ↓
+                    Effect
+```
+
+### Princípios
+
+1. **Unidirecional**: Fluxo de dados em uma única direção
+2. **Imutável**: Estado imutável, alterado apenas através de reducers
+3. **Testável**: Lógica de negócio isolada e testável
+4. **Independente de UI**: Lógica não depende da camada de visualização
+5. **Modular**: Features são independentes e podem ser combinadas
+
+## Criação de Novas Features
+
+Para criar uma nova feature, siga estes passos:
+
+1. Crie um novo módulo de feature `features:featurename`
+2. Defina os modelos de domínio
+3. Implemente o ViewModel com estado, intents e efeitos
+4. Crie a UI utilizando Compose
+5. Adicione testes unitários
+
+## Convenções de Código
+
+1. Use sealed classes para definir Intents e Estados
+2. Mantenha ViewModels pequenos e focados em uma única responsabilidade
+3. Use coroutines e Flow para operações assíncronas
+4. Siga princípios de Clean Architecture nas camadas de domínio e dados
+5. Prefira injeção de dependências para casos de uso e repositórios 
